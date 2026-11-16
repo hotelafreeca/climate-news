@@ -41,6 +41,20 @@ jobs:
         with:
           path: public
 
+  # 60일 비활성 자동 꺼짐 방지. 공개 저장소의 예약 실행은 커밋 없이 60일이 지나면
+  # GitHub가 꺼버린다(2026-11-13 실제 발생, 마지막 커밋 09-14). 이 워크플로는 배포만 하고
+  # 커밋을 남기지 않으므로, 실행할 때마다 API로 자기 자신을 다시 '켜서' 카운트를 초기화한다.
+  # 쓸데없는 커밋이 생기지 않아 로컬 저장소와 충돌하지 않는다.
+  keepalive:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: 워크플로 재활성화(비활성 카운트 초기화)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/publish.yml/enable"
+
   deploy:
     needs: build
     runs-on: ubuntu-latest
