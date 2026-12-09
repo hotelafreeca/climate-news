@@ -880,18 +880,23 @@ def format_date(dt):
     if dt == UNKNOWN_DT:
         return "날짜 미상"
     try:
-        kst_dt = dt.astimezone(KST)
-        diff = datetime.now(KST) - kst_dt
-        secs = diff.total_seconds()
-        if secs < 0:
-            return kst_dt.strftime("%m/%d %H:%M")
-        if secs < 3600:
-            return f"{int(secs // 60)}분 전"
-        if secs < 86400:
-            return f"{int(secs // 3600)}시간 전"
-        return kst_dt.strftime("%m/%d %H:%M")
+        # 페이지에는 절대 시각(KST)만 박는다. "N분 전", "N시간 전"은 페이지를 연 순간
+        # 브라우저가 data-ts로 다시 계산한다(pub_attr, 아래 스크립트 refreshPubTimes).
+        # 2026-12-10: 빌드 시각 기준 상대 시각이 다음 갱신까지 굳어 실제보다 최신처럼 보였다.
+        return dt.astimezone(KST).strftime("%m/%d %H:%M")
     except Exception:
         return "날짜 미상"
+
+
+def pub_attr(item):
+    """기사 시각 요소에 붙일 data-ts(UTC 밀리초). 날짜를 모르면 빈 문자열."""
+    dt = item.get("pub_dt")
+    if not dt or dt == UNKNOWN_DT:
+        return ""
+    try:
+        return f' data-ts="{int(dt.timestamp() * 1000)}"'
+    except Exception:
+        return ""
 
 
 def parse_rss(data):
@@ -1642,7 +1647,7 @@ def news_card(item, en=False, show_score=False):
     return (
         f'<div class="news-item">'
         f'<div class="news-body">'
-        f'<div class="news-meta">{src_html}<span class="pub-time">{pub}</span>{score_html}{life_html}</div>'
+        f'<div class="news-meta">{src_html}<span class="pub-time"{pub_attr(item)}>{pub}</span>{score_html}{life_html}</div>'
         f'<a class="news-title{lang_cls}" href="{link}" target="_blank" rel="noopener">{title}</a>'
         f'</div>'
         f'</div>'
@@ -2038,7 +2043,7 @@ def generate_top_picks(categories_data, top_n=10, min_score=3):
             f'<div class="news-item">'
             f'<div class="news-body">'
             f'<div class="news-meta"><span class="cat-tag">[{h(cat["name"])}]</span>'
-            f'{src_html}<span class="pub-time">{pub}</span>'
+            f'{src_html}<span class="pub-time"{pub_attr(item)}>{pub}</span>'
             f'{score_badge(item["score"])}{life_html}</div>'
             f'<a class="news-title" href="{link}" target="_blank" rel="noopener">{title}</a>'
             f'</div></div>'
@@ -2169,7 +2174,7 @@ def generate_experts_tab(experts_data, policy_data):
                 tags_html += f'<span class="{chip_cls}">{h(ex["name"])}{role}</span>'
             html += (
                 f'<div class="expert-item">'
-                f'<div class="expert-date">{pub}</div>'
+                f'<div class="expert-date"{pub_attr(item)}>{pub}</div>'
                 f'<div class="expert-body">'
                 f'<a class="expert-title" href="{link}" target="_blank" rel="noopener">{title}</a>'
                 f'<div class="expert-meta">'
@@ -2205,7 +2210,7 @@ def generate_en_tab(trusted_items, priority_items):
         return (
             f'<div class="news-item">'
             f'<a class="news-title lang-en" href="{link}" target="_blank" rel="noopener">{title}</a>'
-            f'<div class="news-meta">{src_html}<span class="pub-time">{pub}</span>{kr_html}</div>'
+            f'<div class="news-meta">{src_html}<span class="pub-time"{pub_attr(item)}>{pub}</span>{kr_html}</div>'
             f'</div>'
         )
 
@@ -2244,7 +2249,7 @@ def generate_reporters_tab(reporters_data):
         )
         items_html += (
             f'<div class="expert-item">'
-            f'<div class="expert-date">{pub}</div>'
+            f'<div class="expert-date"{pub_attr(item)}>{pub}</div>'
             f'<div class="expert-body">'
             f'<a class="expert-title" href="{link}" target="_blank" rel="noopener">{title}</a>'
             f'<div class="expert-meta">'
@@ -2357,6 +2362,29 @@ function showTab(name, btn) {{ activateTab(name); }}
   }} catch(e) {{}}
   setInterval(function() {{ location.reload(); }}, 1800000);
 }})();
+
+// 기사 시각: 24시간 안은 "N분 전", "N시간 전"으로, 그보다 오래됐으면 한국시간 날짜로.
+// 빌드 때 박은 상대 시각이 굳지 않도록 페이지를 연 시점 기준으로 다시 계산한다(1분마다).
+function refreshPubTimes() {{
+  var now = Date.now();
+  var fmt = new Intl.DateTimeFormat('ko-KR', {{ timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit',
+                                              hour: '2-digit', minute: '2-digit', hour12: false }});
+  document.querySelectorAll('[data-ts]').forEach(function(el) {{
+    var ts = parseInt(el.getAttribute('data-ts'), 10);
+    if (!ts) return;
+    var secs = (now - ts) / 1000, txt;
+    if (secs >= 0 && secs < 3600) txt = Math.floor(secs / 60) + '분 전';
+    else if (secs >= 0 && secs < 86400) txt = Math.floor(secs / 3600) + '시간 전';
+    else {{
+      var p = {{}};
+      fmt.formatToParts(new Date(ts)).forEach(function(x) {{ p[x.type] = x.value; }});
+      txt = p.month + '/' + p.day + ' ' + p.hour + ':' + p.minute;
+    }}
+    el.textContent = txt;
+  }});
+}}
+refreshPubTimes();
+setInterval(refreshPubTimes, 60000);
 
 function showToast(msg, duration) {{
   const t = document.getElementById('toast');
